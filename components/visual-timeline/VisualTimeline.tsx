@@ -1,7 +1,86 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useState, useSyncExternalStore, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "motion/react";
+
+export type TimelinePattern = "striped" | "dither" | "classic";
+
+const BAYER_4X4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  const num = parseInt(clean, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function mixRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number
+): [number, number, number] {
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+}
+
+function BayerDitherBar({ color }: { color: string }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = 48;
+    const h = 6;
+    canvas.width = w;
+    canvas.height = h;
+
+    const base = hexToRgb(color);
+    const isDark = color.toLowerCase() === "#0f172a";
+    const highlight = isDark
+      ? mixRgb(base, [148, 163, 184], 0.55)
+      : mixRgb(base, [255, 255, 255], 0.35);
+    const midtone = isDark ? mixRgb(base, [100, 116, 139], 0.3) : base;
+    const shadow = mixRgb(base, [20, 20, 20], 0.48);
+    const deepShadow: [number, number, number] = [20, 20, 20];
+    const palette = [highlight, midtone, shadow, deepShadow];
+
+    const img = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const t = x / (w - 1);
+        const bayer = BAYER_4X4[y % 4][x % 4] / 16 - 0.5;
+        const val = Math.max(0, Math.min(2.999, t * 2.6 + bayer * 0.95));
+        const idx = Math.min(3, Math.floor(val));
+        const [r, g, b] = palette[idx];
+        const offset = (y * w + x) * 4;
+        img.data[offset] = r;
+        img.data[offset + 1] = g;
+        img.data[offset + 2] = b;
+        img.data[offset + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [color]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="h-full w-full block"
+      style={{ imageRendering: "pixelated" }}
+    />
+  );
+}
 
 interface Experience {
   id: string;
@@ -179,11 +258,13 @@ const emptySubscribe = () => () => {};
 interface ExperienceColorfulLabProps {
   className?: string;
   hideHeader?: boolean;
+  pattern?: TimelinePattern;
 }
 
 export function ExperienceColorfulLab({
   className = "",
   hideHeader = true,
+  pattern = "striped",
 }: ExperienceColorfulLabProps = {}) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -239,43 +320,77 @@ export function ExperienceColorfulLab({
           <div className="relative h-[200px] w-[600px] shrink-0 sm:h-[280px] sm:w-auto sm:min-w-[900px] md:min-w-0 md:w-full">
             <div className="absolute left-0 top-0 h-[280px] w-[900px] origin-top-left scale-[0.6667] sm:relative sm:h-[280px] sm:w-full sm:scale-100">
                 {/* Central Track Area */}
-                <div className="absolute top-[135px] w-[95%] left-[2.5%] h-[2px] bg-border" />
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ transformOrigin: "left center" }}
+                  className="absolute top-[135px] w-[95%] left-[2.5%] h-[2px] bg-border"
+                />
 
                 {/* Ticks and Years */}
-                {yearTicks.map((tick) => (
+                {yearTicks.map((tick, idx) => (
                   <React.Fragment key={tick.year}>
-                    <div
+                    <motion.div
+                      initial={{ opacity: 0, scaleY: 0 }}
+                      animate={{ opacity: 1, scaleY: 1 }}
+                      transition={{ duration: 0.25, delay: 0.35 + idx * 0.05 }}
                       className="absolute top-[118px] w-[1px] h-[34px] bg-muted-foreground z-0 pointer-events-none"
                       style={{ left: tick.left }}
                     />
-                    <div
+                    <motion.div
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.25, delay: 0.38 + idx * 0.05 }}
                       className="absolute top-[154px] text-muted-foreground text-sm font-semibold -translate-x-1/2 pointer-events-none"
                       style={{ left: tick.left }}
                     >
                       {tick.year}
-                    </div>
+                    </motion.div>
                   </React.Fragment>
                 ))}
 
                 {/* Blocks */}
-                {experiences.map((exp) => (
-                  <div
-                    key={exp.id}
-                    className="absolute cursor-pointer rounded-[3px] shadow-sm transition-transform duration-150 z-10"
-                    style={{
-                      left: exp.left,
-                      width: exp.width,
-                      top: "129px",
-                      height: "12px",
-                      background: exp.isHatched
-                        ? `repeating-linear-gradient(-45deg, ${exp.color}, ${exp.color} 4px, transparent 4px, transparent 10px)`
-                        : exp.color,
-                    }}
-                    onMouseEnter={() => setHoveredId(exp.id)}
-                    onMouseLeave={() => setHoveredId(null)}
-                    onClick={() => openMobileDetails(exp.id)}
-                  />
-                ))}
+                {experiences.map((exp, idx) => {
+                  const isBlackBar = exp.color.toLowerCase() === "#0f172a";
+                  const stripedOther = isBlackBar
+                    ? "#52525b"
+                    : `color-mix(in srgb, ${exp.color} 42%, #09090b)`;
+
+                  return (
+                    <motion.div
+                      key={exp.id}
+                      initial={{ scaleX: 0, opacity: 0 }}
+                      animate={{ scaleX: 1, opacity: 1 }}
+                      transition={{
+                        duration: 0.45,
+                        delay: 0.55 + idx * 0.06,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="absolute cursor-pointer rounded-[4px] overflow-hidden shadow-sm transition-transform duration-150 z-10"
+                      style={{
+                        left: exp.left,
+                        width: exp.width,
+                        top: "129px",
+                        height: "12px",
+                        transformOrigin: "left center",
+                        background:
+                          pattern === "striped"
+                            ? `repeating-linear-gradient(-45deg, ${exp.color}, ${exp.color} 4.5px, ${stripedOther} 4.5px, ${stripedOther} 9px)`
+                            : pattern === "dither"
+                              ? "#141414"
+                              : exp.isHatched
+                                ? `repeating-linear-gradient(-45deg, ${exp.color}, ${exp.color} 4px, transparent 4px, transparent 10px)`
+                                : exp.color,
+                      }}
+                      onMouseEnter={() => setHoveredId(exp.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onClick={() => openMobileDetails(exp.id)}
+                    >
+                      {pattern === "dither" && <BayerDitherBar color={exp.color} />}
+                    </motion.div>
+                  );
+                })}
 
               {/* Map Marker Icon at the end */}
               <div
